@@ -420,6 +420,23 @@ class LocalReferences:
             self._export_memo = (key, references)
         return references
 
+    def export_ids(self) -> list[int]:
+        """Return the ID of every reference, in catalog order, for BibTeX export.
+
+        Returns
+        -------
+        list of int
+            Local reference IDs. Pass them to `export_bibtex` to export the
+            whole library.
+
+        Notes
+        -----
+        The IDs come from the same cached list as `export_bibtex`. A following
+        `export_bibtex` call therefore reads the catalog again only after a
+        catalog change or a key policy change.
+        """
+        return [item["id"] for item in self._export_references()]
+
     def _ads_reference(
         self,
         document: Mapping[str, Any],

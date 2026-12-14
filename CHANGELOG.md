@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Keep a BibTeX file up to date
+
+- Previously, `adsfolio reference export --all` wrote a `.bib` file once. You
+  had to run it again after each new reference.
+- Now `adsfolio reference watch -o references.bib` keeps the file up to date.
+  It exports all references again after each catalog change or citation key
+  style change. Press **Ctrl+C** to stop it.
+- Between exports, the command checks one number in the catalog every 5 s. This
+  uses almost no processor time. It writes the file only when the text differs.
+- If a reference has no citation key, or two references share one, or the ADS
+  connection fails, the file keeps its old text. The command prints the problem.
+  It exports again only after the next catalog change.
+- `reference export --all` now reads the catalog once instead of twice.
+
 ## 0.11.1 (2026-11-16)
 
 The 0.11.0 build did not publish because the Windows checks failed.

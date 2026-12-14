@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -76,7 +77,7 @@ def _parse_fields(values: tuple[str, ...]) -> dict[str, str]:
 )
 @click.pass_context
 def reference_group(ctx: click.Context, catalog_path: Path | None) -> None:
-    """Keep external references alongside ADS records. Only export --fetch-ads needs a token."""
+    """Keep external references alongside ADS records. Only --fetch-ads needs a token."""
     ctx.ensure_object(dict)
     ctx.obj["reference_catalog"] = catalog_path
 
@@ -244,27 +245,138 @@ def export_references(
     if bool(document_ids) == export_all:
         raise click.UsageError("Supply reference IDs or --all, but not both.")
     with _open_library(ctx) as library:
-        ids = (
-            [record["id"] for record in library.list()]
-            if export_all
-            else list(document_ids)
-        )
+        ids = library.export_ids() if export_all else list(document_ids)
         if not ids:
             raise ValueError("No references to export.")
         if fetch_ads:
             _fetch_ads_bibtex(ctx, library, ids)
-        excluded = [name.strip() for name in leave_out.split(",") if name.strip()]
-        text = library.export_bibtex(ids, exclude_fields=excluded)
+        excluded = _leave_out_fields(leave_out)
         if output is None or str(output) == "-":
-            click.echo(text, nl=False)
-        elif output.is_file() and output.read_text(encoding="utf-8") == text:
-            click.echo(f"{output} is up to date.", err=True)
-        else:
-            with click.open_file(
-                str(output), "w", encoding="utf-8", atomic=True
-            ) as stream:
-                stream.write(text)
+            click.echo(library.export_bibtex(ids, exclude_fields=excluded), nl=False)
+        elif _write_bibliography(library, ids, output, excluded):
             click.echo(f"Exported bibliography to {output}.", err=True)
+        else:
+            click.echo(f"{output} is up to date.", err=True)
+
+
+@reference_group.command("watch")
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path, dir_okay=False),
+    required=True,
+    help="The .bib file to keep up to date.",
+)
+@click.option(
+    "--interval",
+    type=click.FloatRange(min=0, min_open=True),
+    default=5.0,
+    show_default=True,
+    help="Seconds between catalog checks.",
+)
+@click.option(
+    "--fetch-ads",
+    is_flag=True,
+    help="Before each export, get ADS's own BibTeX for new papers. Needs a token.",
+)
+@click.option(
+    "--leave-out",
+    default=", ".join(DEFAULT_EXCLUDED_FIELDS),
+    show_default=True,
+    help="Fields to leave out of every entry, separated by commas. Use '' to keep all.",
+)
+@click.pass_context
+def watch_references(
+    ctx: click.Context,
+    output: Path,
+    interval: float,
+    fetch_ads: bool,
+    leave_out: str,
+) -> None:
+    """Keep a .bib file of every local reference up to date. Stop with Ctrl+C.
+
+    The command exports all references when it starts. Then it checks the
+    catalog every 5 s. Use --interval to set another number of seconds. Each
+    check reads one number from the catalog, so it uses almost no processor
+    time. After a catalog change or a citation key style change, the command
+    exports all references again. It writes the file only when the text
+    differs.
+
+    If a reference has no citation key, or two references share one, or the
+    ADS connection fails, the file keeps its old text. The command prints the
+    problem. It exports again only after the next catalog change.
+    """
+    excluded = _leave_out_fields(leave_out)
+    with _open_library(ctx) as library:
+        click.echo(
+            f"Watching the catalog every {interval:g} s. Output: {output}. "
+            "Press Ctrl+C to stop.",
+            err=True,
+        )
+        exported_state = None
+        try:
+            while True:
+                library.policy = Config.load_key_policy()
+                state = (library.catalog.change_token(), library.policy)
+                if state != exported_state:
+                    # Record the state before the export reads the catalog. A
+                    # write during the export then starts one more export.
+                    exported_state = state
+                    _export_after_change(ctx, library, output, fetch_ads, excluded)
+                time.sleep(interval)
+        except KeyboardInterrupt:
+            click.echo("Stopped watching.", err=True)
+
+
+def _leave_out_fields(leave_out: str) -> list[str]:
+    """Split the --leave-out text into field names."""
+    return [name.strip() for name in leave_out.split(",") if name.strip()]
+
+
+def _write_bibliography(
+    library: LocalReferences, ids: list[int], output: Path, excluded: list[str]
+) -> bool:
+    """Write the BibTeX of `ids` to `output` in one atomic replace.
+
+    Return `False`, and leave the file unchanged, when it has the same text.
+    """
+    text = library.export_bibtex(ids, exclude_fields=excluded)
+    if output.is_file() and output.read_text(encoding="utf-8") == text:
+        return False
+    with click.open_file(str(output), "w", encoding="utf-8", atomic=True) as stream:
+        stream.write(text)
+    return True
+
+
+def _export_after_change(
+    ctx: click.Context,
+    library: LocalReferences,
+    output: Path,
+    fetch_ads: bool,
+    excluded: list[str],
+) -> None:
+    """Export all references for `watch`. Report a failure and keep the old file."""
+    stamp = time.strftime("[%H:%M:%S]")
+    try:
+        ids = library.export_ids()
+        if not ids:
+            click.echo(f"{stamp} The catalog has no references yet.", err=True)
+            return
+        if fetch_ads:
+            _fetch_ads_bibtex(ctx, library, ids)
+        written = _write_bibliography(library, ids, output, excluded)
+    except CitationKeyError as exc:
+        click.echo(f"{stamp} {output} keeps its old text.", err=True)
+        click.echo(_key_problem_report(exc), err=True)
+        return
+    except click.ClickException as exc:
+        click.echo(f"{stamp} {exc.format_message()}", err=True)
+        return
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        click.echo(f"{stamp} {exc} {output} keeps its old text.", err=True)
+        return
+    if written:
+        click.echo(f"{stamp} Exported {len(ids):,} references to {output}.", err=True)
 
 
 def _fetch_ads_bibtex(

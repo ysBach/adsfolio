@@ -24,6 +24,7 @@ Check these options first:
 | `adsfolio search --help` | `--fields`, `--rows`, `--sort`, `--fq`, `--json` | Query scope and output format |
 | `adsfolio export --help` | `--format`, `--custom`, `--journal`, `--output` | Export style and journal naming behavior |
 | `adsfolio library watch --help` | `--num-iter`, `--interval`, `--info-interval`, `--additional` | Polling behavior and output composition |
+| `adsfolio reference watch --help` | `--output`, `--interval`, `--fetch-ads`, `--leave-out` | Output file, check interval, ADS entries, and omitted fields |
 | `adsfolio pdf ocr --help` | `--recursive`, `--output`, `--make-ocr-sh`, `--apply`, `-v` | Optional non-OCR routing before identify |
 | `adsfolio pdf rename --help` | `--scheme`, `--author-format`, `--max-authors`, `--allow-ads`, `--output-unresolved`, `--apply` | Filename rendering, optional ADS identify, and unresolved routing |
 | `adsfolio pdf identify --help` | `--recursive`, `--output-unresolved`, `--ai-csv`, `-v`, `--verbose-parser` | Identification scope, unresolved routing, AI roundtrip input, parser diagnostics |
@@ -62,6 +63,7 @@ adsfolio set
 | Export selected bibcodes | `adsfolio export <bibcode...> --output refs.bib` |
 | Inspect libraries | `adsfolio library list` |
 | Keep a library bib up to date | `adsfolio library watch <library_id> -n 0` |
+| Keep a bib of all local papers up to date | `adsfolio reference watch -o references.bib` |
 | Route likely non-OCR PDFs (optional) | `adsfolio pdf ocr <dir> --recursive -o ocr_required` |
 | Identify PDFs on disk | `adsfolio pdf identify <dir> --recursive` |
 | Inspect publication cache | `adsfolio cache status` |

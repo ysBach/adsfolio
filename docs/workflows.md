@@ -50,6 +50,12 @@ The export is a snapshot. Export again after you add papers. To update the
 file automatically while you write, use the command-line library watcher. See
 [Tutorial 3, step 4](cli-tutorials/03-library-workflows.md#4-watch-library-and-auto-refresh-bibtex).
 
+To keep one file for all your libraries up to date, use
+`adsfolio reference watch -o references.bib` instead. It uses your saved
+citation key styles. It updates the file after the folder watcher adds a new
+PDF to the catalog. See
+[Keep a BibTeX file up to date](cli-tutorials/02-export-and-bibtex.md#keep-a-bibtex-file-up-to-date).
+
 ## Watch a folder and rename new papers
 
 Let ADSfolio identify and rename each PDF that arrives in a folder, for example

@@ -337,3 +337,158 @@ def test_export_leaves_out_abstract_like_the_desktop_export(tmp_path: Path) -> N
     kept = runner.invoke(main, [*args, "export", "--all", "--leave-out", ""])
     assert "Long text" in kept.output
     assert "Note" in kept.output
+
+
+def _watch(catalog_path: Path, output: Path, monkeypatch, steps, *extra: str):
+    """Run ``reference watch`` and call one step in place of each sleep.
+
+    The last step must raise `KeyboardInterrupt` to stop the command.
+    """
+    import adsfolio.reference_cli
+
+    pending = iter(steps)
+    monkeypatch.setattr(
+        adsfolio.reference_cli.time, "sleep", lambda seconds: next(pending)()
+    )
+    return CliRunner().invoke(
+        main,
+        [
+            "reference",
+            "--catalog",
+            str(catalog_path),
+            "watch",
+            "-o",
+            str(output),
+            *extra,
+        ],
+    )
+
+
+def _import_external(catalog_path: Path, text: str) -> None:
+    """Import BibTeX through a second catalog connection, as the app would."""
+    from adsfolio.references import LocalReferences
+
+    catalog = PdfCatalog(catalog_path)
+    try:
+        LocalReferences(catalog).import_bibtex(text)
+    finally:
+        catalog.close()
+
+
+def _stop() -> None:
+    raise KeyboardInterrupt
+
+
+def test_watch_exports_only_after_catalog_changes(tmp_path: Path, monkeypatch) -> None:
+    catalog_path = tmp_path / "catalog.sqlite"
+    _import_external(catalog_path, "@misc{First2025, title={First paper}}")
+    output = tmp_path / "references.bib"
+    seen: list[str] = []
+
+    def add_second() -> None:
+        seen.append(output.read_text())
+        _import_external(catalog_path, "@misc{Second2025, title={Second paper}}")
+
+    steps = [add_second, lambda: None, lambda: seen.append(output.read_text()), _stop]
+    result = _watch(catalog_path, output, monkeypatch, steps)
+    assert result.exit_code == 0, result.output
+    assert "First2025" in seen[0]
+    assert "Second2025" not in seen[0]
+    assert "First2025" in seen[1]
+    assert "Second2025" in seen[1]
+    # One export at the start and one after the import. Unchanged checks write nothing.
+    assert result.output.count("Exported") == 2
+    assert "Stopped watching." in result.output
+
+
+def test_watch_exports_again_after_a_key_style_change(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from adsfolio.citekeys import KeyPolicy, KeyStyle
+    from adsfolio.config import Config
+
+    catalog_path = _ads_catalog(tmp_path)
+    output = tmp_path / "references.bib"
+    seen: list[str] = []
+
+    def change_style() -> None:
+        seen.append(output.read_text())
+        Config.save_key_policy(
+            KeyPolicy(ads=KeyStyle.TEMPLATE, template="{first_author_surname}{year}")
+        )
+
+    steps = [change_style, lambda: seen.append(output.read_text()), _stop]
+    result = _watch(catalog_path, output, monkeypatch, steps)
+    assert result.exit_code == 0, result.output
+    assert "{2025PhDT.........1S," in seen[0]
+    assert "{Smith2025," in seen[1]
+
+
+def test_watch_keeps_the_old_file_on_a_key_problem_and_recovers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from adsfolio.citekeys import KeyPolicy, KeyStyle
+    from adsfolio.config import Config
+    from adsfolio.references import LocalReferences
+
+    Config.save_key_policy(KeyPolicy(ads=KeyStyle.MANUAL))
+    catalog_path = _ads_catalog(tmp_path)
+    output = tmp_path / "references.bib"
+    output.write_text("old master\n", encoding="utf-8")
+    seen: list[str] = []
+
+    def set_key() -> None:
+        seen.append(output.read_text())
+        catalog = PdfCatalog(catalog_path)
+        try:
+            library = LocalReferences(catalog)
+            library.set_cite_key(library.export_ids()[0], "Smith2025Thesis")
+        finally:
+            catalog.close()
+
+    steps = [set_key, lambda: seen.append(output.read_text()), _stop]
+    result = _watch(catalog_path, output, monkeypatch, steps)
+    assert result.exit_code == 0, result.output
+    assert seen[0] == "old master\n"
+    assert "keeps its old text" in result.output
+    assert "Set a key with" in result.output
+    assert "{Smith2025Thesis," in seen[1]
+
+
+def test_watch_fetch_ads_failure_keeps_the_file_and_keeps_watching(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import requests
+
+    export = _FakeExport(requests.ConnectionError("offline"))
+    _fake_client(monkeypatch, export)
+    catalog_path = _ads_catalog(tmp_path)
+    output = tmp_path / "references.bib"
+    output.write_text("old master\n", encoding="utf-8")
+    steps = [lambda: None, _stop]
+    result = _watch(catalog_path, output, monkeypatch, steps, "--fetch-ads")
+    assert result.exit_code == 0, result.output
+    assert "Could not get ADS BibTeX" in result.output
+    assert output.read_text() == "old master\n"
+    # The unchanged catalog does not start a second ADS request.
+    assert export.requests == [["2025PhDT.........1S"]]
+
+
+def test_watch_fetch_ads_saves_entries_and_writes_once(
+    tmp_path: Path, monkeypatch
+) -> None:
+    export = _FakeExport(
+        {
+            "2025PhDT.........1S": "@PHDTHESIS{2025PhDT.........1S,\n"
+            "  title = {A thesis},\n  school = {Example University},\n}"
+        }
+    )
+    _fake_client(monkeypatch, export)
+    catalog_path = _ads_catalog(tmp_path)
+    output = tmp_path / "references.bib"
+    steps = [lambda: None, lambda: None, _stop]
+    result = _watch(catalog_path, output, monkeypatch, steps, "--fetch-ads")
+    assert result.exit_code == 0, result.output
+    assert "@PHDTHESIS" in output.read_text()
+    assert export.requests == [["2025PhDT.........1S"]]
+    assert result.output.count("Exported") == 1

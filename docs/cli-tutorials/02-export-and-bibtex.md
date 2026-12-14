@@ -238,6 +238,36 @@ adsfolio reference export --all --fetch-ads -o references.bib
 - An explicit `--key` changes a citation key. Then update your LaTeX citations
   yourself.
 
+### Keep a BibTeX file up to date
+
+`reference watch` keeps one `.bib` file of all local references up to date.
+Save the file in the folder of your LaTeX project, for example a folder that
+you sync with Overleaf.
+
+```bash
+adsfolio reference watch -o ~/paper/references.bib --fetch-ads
+```
+
+1. At start, the command exports all references, as `export --all` does.
+2. Every 5 s, it checks the catalog for changes. `--interval` sets another
+   number of seconds.
+3. After a change, it exports all references again. Examples of changes: a
+   new PDF in the catalog, new metadata, a new citation key, a new key style.
+4. It writes the file only when the text differs. It replaces the old file in
+   one step, so LaTeX never reads a partly written file.
+5. Press **Ctrl+C** to stop the command.
+
+The command watches the catalog, not a folder. The folder watcher of the app,
+or `adsfolio pdf watch`, adds new PDFs to the catalog. Each check reads one
+number from the catalog, so it uses almost no processor time. In one test, an
+export of 3,905 references took about 2 s.
+
+If a reference has no citation key, or two references share one, or the ADS
+connection fails, the file keeps its old text. The command prints the problem.
+It exports again only after the next catalog change. Fix a key with
+`reference set-key`. This change starts a new export. After an ADS failure,
+stop and start the command again.
+
 For experiments, use a separate catalog:
 
 ```bash
