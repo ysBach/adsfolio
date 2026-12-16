@@ -42,7 +42,10 @@ _SUBJECT_EXPLICIT_DOI_RE = re.compile(
 # DOI prefix pattern: must start with 10.<4-9 digits>/ or 10.<4-9 digits>:
 _DOI_PREFIX_RE = re.compile(r"^10\.\d{4,9}[/:]")
 _TITLE_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
-_TITLE_SEPARATOR_RE = re.compile(r"(?:\s+[-–—]\s+|:\s+)")
+# A spaced dash, or a colon or period followed by whitespace, separates a
+# title from its subtitle. ADS and PDF metadata can write the same break in
+# different forms.
+_TITLE_SEPARATOR_RE = re.compile(r"(?:\s+[-–—]\s+|[:.]\s+)")
 _TITLE_DISPLAY_TAGS = frozenset(
     {"astrobj", "b", "em", "i", "span", "strong", "sub", "sup"}
 )
@@ -84,8 +87,10 @@ class DocumentDoiEvidence:
 def _normalize_title_text(title: str) -> str:
     """Normalize Unicode, quote typography, subtitle separators, whitespace, and case.
 
-    A spaced dash and a colon followed by whitespace separate title parts.
-    Other punctuation and all word and number content remain significant.
+    A spaced dash, and a colon or period followed by whitespace, separate title
+    parts. For example, "Gaia Data Release 3 - Summary" and "Gaia Data Release
+    3. Summary" both become "gaia data release 3 : summary". Other punctuation
+    and all word and number content remain significant.
     """
     text = unicodedata.normalize("NFC", str(title or "")).translate(_TITLE_QUOTES)
     text = " ".join(text.strip().split()).casefold()
@@ -215,7 +220,8 @@ def check_document_doi_evidence(
     Notes
     -----
     Title comparison folds case and collapses whitespace. It normalizes
-    canonical Unicode, curly quotation marks, and spaced subtitle separators.
+    canonical Unicode, curly quotation marks, and subtitle separators (a
+    spaced dash, or a colon or period followed by whitespace).
     It also accepts balanced provider display tags and valid HTML entities.
     Title content and unknown tags remain significant. Each resulting title
     part must match exactly. DOI tokens retain their punctuation and use exact

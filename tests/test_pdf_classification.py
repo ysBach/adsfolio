@@ -11,9 +11,14 @@ from adsfolio.pdf.classification import (
     current_identity_proof,
     identification_group,
     resolution_state,
+    saved_identify_refusal,
 )
 from adsfolio.pdf.identity import IDENTITY_KEY, target_identity
-from adsfolio.pdf.readiness import EXTERNAL_METADATA_KEY, METADATA_SHA256_KEY
+from adsfolio.pdf.readiness import (
+    EXTERNAL_METADATA_KEY,
+    IDENTIFY_REFUSAL_KEY,
+    METADATA_SHA256_KEY,
+)
 from adsfolio.pdf.registry import PdfRegistry
 
 
@@ -143,3 +148,36 @@ def test_registry_filters_before_paging_and_preserves_catalog(tmp_path):
             registry.count_files_matching(identification="unknown")
     finally:
         registry.close()
+
+
+def refused_record(**changes):
+    metadata = {IDENTIFY_REFUSAL_KEY: {"sha256": "current", "reason": "refused X"}}
+    record = {"status": "unresolved", "sha256": "current", "metadata": metadata}
+    record.update(changes)
+    return record
+
+
+def test_saved_refusal_applies_to_the_same_pdf_version():
+    assert saved_identify_refusal(refused_record()) == "refused X"
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        refused_record(sha256="changed"),
+        refused_record(metadata={}),
+        refused_record(
+            metadata={IDENTIFY_REFUSAL_KEY: {"sha256": "current", "reason": ""}}
+        ),
+        {
+            **external_record(),
+            "metadata": {
+                **external_record()["metadata"],
+                IDENTIFY_REFUSAL_KEY: {"sha256": "current", "reason": "refused X"},
+            },
+        },
+    ],
+    ids=["changed-pdf", "no-reason", "cleared-reason", "identified-later"],
+)
+def test_saved_refusal_is_ignored_when_it_no_longer_applies(record):
+    assert saved_identify_refusal(record) == ""

@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Identify
+
+- ADS can separate a title and its subtitle with ". ", for example "Gaia
+  Data Release 3. Summary". The DOI check compares this title with the PDF
+  metadata title. Previously, it refused the match when the PDF title used
+  " - " or ": " instead. Now ADSfolio treats ". ", " - ", and ": " as
+  equivalent.
+- Crossref keeps a subtitle in a separate field. Previously, ADSfolio ignored
+  that field, so the Crossref title check failed for such papers. Now
+  ADSfolio joins the subtitle to the Crossref title. New records made only
+  from Crossref data also include the full title.
+- When several identification steps refused candidates, the refusal reason
+  previously named the candidate from the last step. That step can be a
+  title search that found an unrelated paper. Now the reason names the
+  candidate from the first step in the identification order.
+- Previously, ADSfolio showed the reason for a refused PDF from a watched
+  folder only in a notice. After you dismissed the notice or quit ADSfolio,
+  the library showed only **Needs identification**. Now the library saves
+  the reason. The **Status** row in the details pane shows it. The tooltip
+  on the status marker in the table shows it too.
+- ADSfolio does not automatically check a refused PDF from a watched folder
+  again. To identify that PDF with this version, select it, use **Update by
+  ID**, and enter its DOI or bibcode.
+
 ## 0.12.0 (2026-12-14)
 
 ### Keep a BibTeX file up to date

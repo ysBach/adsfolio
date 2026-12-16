@@ -26,6 +26,7 @@ from .identify_settings import (
 from .identity import IDENTITY_KEY, IdentityValidationError, UnverifiedIdentityError
 from .readiness import (
     EXTERNAL_METADATA_KEY,
+    IDENTIFY_REFUSAL_KEY,
     METADATA_STALE_KEY,
     WATCH_PENDING_KEY,
     metadata_ready,
@@ -186,8 +187,15 @@ class PdfWatcher:
             self.logger.warning("Could not clear the watch mark of %s: %s", source, exc)
 
     @staticmethod
-    def _track_unresolved(sidecar: Sidecar, relative_path: str, sha256: str) -> None:
-        """Save the PDF location as unresolved, without metadata."""
+    def _track_unresolved(
+        sidecar: Sidecar, relative_path: str, sha256: str, refusal: str = ""
+    ) -> None:
+        """Save the PDF location as unresolved, without publication metadata.
+
+        The entry also keeps `refusal`, the reason why identification refused
+        a candidate. An empty `refusal` replaces a reason saved by an earlier
+        check, so the library shows only the result of the last check.
+        """
         sidecar.upsert_file(
             relative_path,
             {
@@ -195,6 +203,7 @@ class PdfWatcher:
                 "sha256": sha256,
                 "status": "unresolved",
                 WATCH_PENDING_KEY: False,
+                IDENTIFY_REFUSAL_KEY: {"sha256": sha256, "reason": refusal},
             },
         )
         sidecar.save()
@@ -440,7 +449,9 @@ class PdfWatcher:
                     existing_at_path is None
                     or not is_resolved_record(existing_at_path[1])
                 ):
-                    self._track_unresolved(sidecar, relative_path, sha256)
+                    self._track_unresolved(
+                        sidecar, relative_path, sha256, refusal=str(failure)
+                    )
                 raise failure
         if record is None:
             if apply:

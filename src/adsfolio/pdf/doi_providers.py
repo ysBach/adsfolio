@@ -92,6 +92,33 @@ def _extract_crossref_year(message: Mapping[str, Any]) -> str:
     return ""
 
 
+def _join_crossref_subtitle(title: str, raw_subtitles: Any) -> str:
+    """Return a Crossref title with its first subtitle appended.
+
+    Crossref stores a subtitle in a separate ``subtitle`` list. ADS and PDF
+    metadata keep it in the title, for example "Gaia Data Release 3. Summary
+    of the content". The parts are joined with ": ", or with a space when the
+    title already ends in ".", ":", "?", or "!". A title that already ends
+    with the subtitle text is returned unchanged.
+    """
+    subtitles = raw_subtitles if isinstance(raw_subtitles, list) else [raw_subtitles]
+    subtitle = next(
+        (
+            str(item).strip()
+            for item in subtitles
+            if isinstance(item, str) and item.strip()
+        ),
+        "",
+    )
+    if not title or not subtitle:
+        return title
+    folded_title = " ".join(title.split()).casefold()
+    if folded_title.endswith(" ".join(subtitle.split()).casefold()):
+        return title
+    separator = " " if title.rstrip()[-1] in ".:?!" else ": "
+    return f"{title.rstrip()}{separator}{subtitle}"
+
+
 def fetch_crossref_doi(
     doi: str,
     *,
@@ -191,6 +218,8 @@ def fetch_crossref_doi(
                 title_list.append(item.strip())
     elif isinstance(raw_titles, str) and raw_titles.strip():
         title_list.append(raw_titles.strip())
+    if title_list:
+        title_list[0] = _join_crossref_subtitle(title_list[0], message.get("subtitle"))
 
     authors: list[str] = []
     raw_authors = message.get("author")

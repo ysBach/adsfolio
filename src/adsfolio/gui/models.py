@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..pdf.catalog_page import TempSnapshotUnavailable
-from ..pdf.classification import current_identity_proof
+from ..pdf.classification import current_identity_proof, saved_identify_refusal
 from ..pdf.registry import order_duplicate_groups
 from ..pdf.search import parse_query, search_spans
 from .library import (
@@ -95,6 +95,9 @@ def resolution_tooltip(record: dict[str, Any]) -> str:
         return "Identified by a verified PDF identifier. No ADS record linked."
     if state is ResolutionState.LOCAL_METADATA:
         return "Metadata available. Confirm the PDF identity. No ADS record linked."
+    refusal = saved_identify_refusal(record)
+    if refusal:
+        return f"Needs identification. The last check refused a candidate: {refusal}"
     if record.get("bibcode"):
         return (
             "Bibcode present. ADS lookup is pending. "

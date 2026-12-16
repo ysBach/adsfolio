@@ -66,6 +66,34 @@ def test_crossref_success():
     assert "source" not in doc
 
 
+@pytest.mark.parametrize(
+    ("title", "subtitle", "expected"),
+    [
+        (
+            "<i>Gaia</i>\n   Data Release 3",
+            ["Summary of the content and survey properties"],
+            "<i>Gaia</i>\n   Data Release 3: Summary of the content and survey properties",
+        ),
+        ("Why do grains fly?", ["A model"], "Why do grains fly? A model"),
+        ("Grains: A model", ["A model"], "Grains: A model"),
+        ("Grains", [], "Grains"),
+        ("Grains", ["  ", "A model"], "Grains: A model"),
+    ],
+)
+def test_crossref_title_includes_subtitle(title, subtitle, expected):
+    payload = {
+        "message": {
+            "DOI": "10.1051/0004-6361/202612345",
+            "title": [title],
+            "subtitle": subtitle,
+        }
+    }
+    with patch("requests.get", return_value=_make_mock_response(200, payload)):
+        doc = fetch_crossref_doi("10.1051/0004-6361/202612345")
+    assert doc is not None
+    assert doc["title"] == [expected]
+
+
 def test_crossref_missing_doi_field_raises_provider_error():
     payload = {
         "message": {

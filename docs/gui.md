@@ -979,9 +979,11 @@ A metadata title that contains only a labeled DOI or DOI URL also identifies
 the PDF. A Subject DOI needs additional agreement: the first page must repeat
 it, and the metadata title must match the provider title. These comparisons
 ignore title case, whitespace, canonical Unicode differences, and curly versus
-straight quotation marks. A spaced dash and a colon followed by whitespace
-count as equivalent subtitle separators. Words, numbers, and other punctuation
-must still agree. ADSfolio recognizes supported display markup in provider
+straight quotation marks. ADSfolio treats " - ", ": ", and ". " as equivalent
+subtitle separators. For example, "Gaia Data Release 3 - Summary" matches "Gaia
+Data Release 3. Summary". Words, numbers, and other punctuation must still
+agree. ADSfolio joins the Crossref subtitle field to the Crossref title before
+the comparison. ADSfolio recognizes supported display markup in provider
 titles during this comparison. A DOI mentioned in an ordinary title or a
 reference does not establish identity.
 
@@ -1023,6 +1025,15 @@ without typing its bibcode or answering another confirmation dialog.
 This updates catalog metadata and applies your saved Rename settings.
 Use **Update by ID** to choose a different record.
 If the PDF identifier conflicts, review the returned record before confirming it.
+
+The notice disappears after you dismiss it or quit ADSfolio. For a PDF from a
+watched folder, the library saves the reason. Select the PDF to see the reason
+in the **Status** row of the details pane. The tooltip on the status marker in
+the table shows it too. ADSfolio stops showing the reason when the PDF file
+changes or when identification succeeds.
+
+When several identification steps refuse candidates, the reason names the
+candidate from the first step in the identification order.
 
 The check has four outcomes:
 

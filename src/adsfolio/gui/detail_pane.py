@@ -51,6 +51,7 @@ from ..pdf.classification import (
     ResolutionState,
     current_identity_proof,
     resolution_state,
+    saved_identify_refusal,
 )
 from ..pdf.document_identity_evidence import PAGE_CITATION_AUTHORITY
 from ..pdf.registry import LOCKED_METADATA_FIELDS_KEY
@@ -1702,10 +1703,13 @@ class DetailPane(QWidget):
             elif page_citation:
                 row.value.setText("Identified from page 1 (ADS linked)")
             elif value == "unresolved":
+                refusal = saved_identify_refusal(self._record or {})
                 row.value.setText(
                     "Metadata available (identity unconfirmed)"
                     if resolution_state(self._record or {})
                     is ResolutionState.LOCAL_METADATA
+                    else f"Needs identification. {refusal}"
+                    if refusal
                     else "Needs identification"
                 )
             explanation = (
@@ -1737,6 +1741,9 @@ class DetailPane(QWidget):
                     "Use Update by ID to identify this PDF. Existing metadata is retained."
                     if resolution_state(self._record or {})
                     is ResolutionState.LOCAL_METADATA
+                    else "The last identification check refused a candidate. "
+                    "Run Identify to check again, or use Update by ID."
+                    if saved_identify_refusal(self._record or {})
                     else "Identification is incomplete. Run Identify or use Update by ID. Existing metadata is retained."
                 )
             )

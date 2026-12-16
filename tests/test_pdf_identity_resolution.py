@@ -240,3 +240,80 @@ def test_build_record_proof_matches_stored_projection_with_all_dois(tmp_path):
     record["doi"] = "10.1000/mutated"
     with pytest.raises(UnverifiedIdentityError):
         assert_mutation_allowed(pdf, record)
+
+
+OTHER = {"bibcode": "2020Other.1....1X", "doi": ["10.9999/meta.doi"]}
+
+
+def _refusing_engine(
+    monkeypatch: pytest.MonkeyPatch, conflict_bibcode: str = ""
+) -> PdfIdentifier:
+    """Return an identifier that refuses every candidate, naming its bibcode."""
+    monkeypatch.setattr("adsfolio.pdf.identifier.fetch_crossref_doi", lambda doi: None)
+    monkeypatch.setattr("adsfolio.pdf.identifier.fetch_datacite_doi", lambda doi: None)
+    engine = PdfIdentifier()
+
+    def refuse(document, path, **_kwargs):
+        bibcode = document["bibcode"]
+        if bibcode == conflict_bibcode:
+            raise IdentityConflictError(f"conflict {bibcode}")
+        raise UnverifiedIdentityError(f"refused {bibcode}")
+
+    monkeypatch.setattr(engine, "build_record", refuse)
+    return engine
+
+
+def _cached_kohn_and_other(kind, value):
+    if kind == "bibcode":
+        return True, KOHN
+    if kind == "doi":
+        return True, OTHER
+    return False, None
+
+
+@pytest.mark.parametrize(
+    ("strategies", "expected"),
+    [
+        (
+            (IdentifyStrategy.FILENAME_BIBCODE, IdentifyStrategy.PDF_METADATA_DOI),
+            f"refused {KOHN_BIBCODE}",
+        ),
+        (
+            (IdentifyStrategy.PDF_METADATA_DOI, IdentifyStrategy.FILENAME_BIBCODE),
+            f"refused {OTHER['bibcode']}",
+        ),
+    ],
+)
+def test_first_refusal_in_strategy_order_is_kept(
+    tmp_path, monkeypatch, strategies, expected
+):
+    pdf = kohn_named_pdf(tmp_path, doi=OTHER["doi"][0])
+    engine = _refusing_engine(monkeypatch)
+
+    result = engine.resolve(
+        pdf,
+        cached_candidate_lookup=_cached_kohn_and_other,
+        allow_network_lookup=False,
+        strategies=strategies,
+    )
+
+    assert result is None
+    assert str(engine.identity_failures[pdf]) == expected
+
+
+def test_later_identifier_conflict_replaces_an_earlier_refusal(tmp_path, monkeypatch):
+    pdf = kohn_named_pdf(tmp_path, doi=OTHER["doi"][0])
+    engine = _refusing_engine(monkeypatch, conflict_bibcode=OTHER["bibcode"])
+
+    engine.resolve(
+        pdf,
+        cached_candidate_lookup=_cached_kohn_and_other,
+        allow_network_lookup=False,
+        strategies=(
+            IdentifyStrategy.FILENAME_BIBCODE,
+            IdentifyStrategy.PDF_METADATA_DOI,
+        ),
+    )
+
+    assert isinstance(engine.identity_failures[pdf], IdentityConflictError)
+    assert str(engine.identity_failures[pdf]) == f"conflict {OTHER['bibcode']}"

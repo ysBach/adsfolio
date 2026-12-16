@@ -8,7 +8,12 @@ from typing import Any
 
 from .cli_common import is_resolved_record
 from .identity import IDENTITY_KEY, target_identity
-from .readiness import METADATA_SHA256_KEY, METADATA_STALE_KEY, metadata_ready
+from .readiness import (
+    IDENTIFY_REFUSAL_KEY,
+    METADATA_SHA256_KEY,
+    METADATA_STALE_KEY,
+    metadata_ready,
+)
 
 
 class ResolutionState(str, Enum):
@@ -96,6 +101,36 @@ def resolution_state(record: Mapping[str, Any]) -> ResolutionState:
     if metadata_ready(record):
         return ResolutionState.LOCAL_METADATA
     return ResolutionState.UNRESOLVED
+
+
+def saved_identify_refusal(record: Mapping[str, Any]) -> str:
+    """Return the saved reason why the last identification refused a candidate.
+
+    The reason applies only while the PDF still needs identification and its
+    content hash equals the hash saved with the reason.
+
+    Parameters
+    ----------
+    record : Mapping[str, Any]
+        Catalog record with `sha256` and optional nested `metadata`.
+
+    Returns
+    -------
+    str
+        Refusal reason, or an empty string when no current reason applies.
+    """
+    raw_metadata = record.get("metadata")
+    metadata = raw_metadata if isinstance(raw_metadata, Mapping) else {}
+    entry = record.get(IDENTIFY_REFUSAL_KEY) or metadata.get(IDENTIFY_REFUSAL_KEY)
+    if not isinstance(entry, Mapping):
+        return ""
+    reason = str(entry.get("reason") or "").strip()
+    current_sha = str(record.get("sha256") or metadata.get("sha256") or "")
+    if not reason or not current_sha or entry.get("sha256") != current_sha:
+        return ""
+    if resolution_state(record) is not ResolutionState.UNRESOLVED:
+        return ""
+    return reason
 
 
 def identification_group(record: Mapping[str, Any]) -> str:

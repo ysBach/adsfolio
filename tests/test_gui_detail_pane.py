@@ -1384,6 +1384,36 @@ def test_verified_external_record_distinguishes_identification_from_ads_link(
     pane.close()
 
 
+def test_saved_refusal_reason_is_shown_for_the_same_pdf_version(
+    application: QApplication,
+) -> None:
+    """Show why the last check refused a candidate while it still applies."""
+    from adsfolio.gui.models import resolution_tooltip
+    from adsfolio.pdf.readiness import IDENTIFY_REFUSAL_KEY
+
+    reason = "paper.pdf: Candidate 2020Fict.1....1X needs review."
+    pane = DetailPane()
+    record = {
+        "current_path": "paper.pdf",
+        "status": "unresolved",
+        "sha256": "file-digest",
+        "metadata": {IDENTIFY_REFUSAL_KEY: {"sha256": "file-digest", "reason": reason}},
+    }
+
+    pane.set_record(record, Path("/papers"))
+    row = pane._row_widgets["status"]
+    assert row.value.text() == f"Needs identification. {reason}"
+    assert "refused a candidate" in row.value.toolTip()
+    assert row.value._copy_text == "unresolved"
+    assert reason in resolution_tooltip(record)
+
+    record["sha256"] = "changed-digest"
+    pane.set_record(record, Path("/papers"))
+    assert pane._row_widgets["status"].value.text() == "Needs identification"
+    assert reason not in resolution_tooltip(record)
+    pane.close()
+
+
 @pytest.mark.parametrize("status", ["pending", "error", None])
 def test_detail_other_status_values_keep_existing_display(
     application: QApplication, status: str | None

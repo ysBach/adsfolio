@@ -2041,8 +2041,12 @@ class PdfIdentifier:
                 )
             except IdentityValidationError as exc:
                 self.logger.warning("Rejected identification of %s: %s", path.name, exc)
-                if not isinstance(
-                    self.identity_failures.get(path), IdentityConflictError
+                # Stages run in the configured priority order, so keep the
+                # first refusal. A later identifier conflict still replaces it.
+                previous = self.identity_failures.get(path)
+                if previous is None or (
+                    isinstance(exc, IdentityConflictError)
+                    and not isinstance(previous, IdentityConflictError)
                 ):
                     self.identity_failures[path] = exc
                 record = None
@@ -2081,7 +2085,9 @@ class PdfIdentifier:
                                 allow_filename_association=True,
                             )
                         except IdentityValidationError as filename_error:
-                            self.identity_failures[path] = filename_error
+                            # Refine the refusal only for this same candidate.
+                            if self.identity_failures.get(path) is exc:
+                                self.identity_failures[path] = filename_error
                 if strategy in {
                     IdentifyStrategy.FILENAME_DOI,
                     IdentifyStrategy.PDF_METADATA_DOI,

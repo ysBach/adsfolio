@@ -370,6 +370,41 @@ def test_quote_typography_and_subtitle_separator_do_not_reject_matching_doi(
     assert corroborate_document_doi_evidence(pdf_bytes, provider) == provider["doi"][0]
 
 
+@pytest.mark.parametrize("pdf_separator", [" - ", ": ", ". "])
+def test_period_subtitle_separator_matches_other_separators(
+    pdf_separator: str,
+) -> None:
+    pdf_bytes = _create_synthetic_pdf(
+        title=f"Survey Release 3{pdf_separator}Summary of the content"
+    )
+    provider = {
+        "title": ["Survey Release 3. Summary of the content"],
+        "doi": ["10.1051/0004-6361/202612345"],
+    }
+
+    result = check_document_doi_evidence(pdf_bytes, provider)
+
+    assert result.doi == provider["doi"][0]
+    assert result.reason == ""
+
+
+@pytest.mark.parametrize(
+    ("pdf_title", "provider_title"),
+    [
+        ("Survey Release 3. Summary", "Survey Release 3 Summary"),
+        ("Survey Release 3. Summary", "Survey Release 3.5 Summary"),
+        ("Grains of 1.2 mm. Summary", "Grains of 12 mm: Summary"),
+    ],
+)
+def test_period_separator_keeps_words_and_numbers_significant(
+    pdf_title: str, provider_title: str
+) -> None:
+    data = _create_synthetic_pdf(title=pdf_title)
+    provider = {"title": [provider_title], "doi": ["10.1051/0004-6361/202612345"]}
+
+    assert corroborate_document_doi_evidence(data, provider) is None
+
+
 def test_ads_astroobj_title_matches_the_document_title() -> None:
     title = (
         "65 Cybele in the thermal infrared: Multiple observations and "
