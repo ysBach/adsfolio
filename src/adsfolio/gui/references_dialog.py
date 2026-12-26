@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -32,6 +32,7 @@ from ..config import Config
 from ..pdf.catalog import PdfCatalog
 from ..references import LocalReferences, parse_bibtex
 from .bibtex_export import export_bibtex_asking_keys, save_text_file
+from .combined_view import _selection_ranges
 
 _REFERENCE_ERRORS = (ValueError, OSError, sqlite3.Error)
 _EDITOR_FIELDS = (
@@ -308,19 +309,30 @@ class ReferencesDialog(QDialog):
             records = self._service.list()
         except _REFERENCE_ERRORS as error:
             self.status_label.setText(str(error))
+            self._update_controls()
             return
-        self.reference_list.clear()
-        for record in records:
-            fields = record["fields"]
-            origin = "ADS" if record.get("bibcode") else "Local"
-            item = QListWidgetItem(
-                f"{record['cite_key']} · {fields.get('title', '(untitled)')} "
-                f"({fields.get('year', 'no year')}) · {origin}"
-            )
-            item.setData(Qt.UserRole, record["id"])
-            item.setToolTip(f"{len(record.get('attachments', []))} PDF attachment(s)")
-            self.reference_list.addItem(item)
-            item.setSelected(record["id"] in selected)
+        # Each selection signal would read the whole selection again.
+        with QSignalBlocker(self.reference_list):
+            self.reference_list.clear()
+            indexes = []
+            for row, record in enumerate(records):
+                fields = record["fields"]
+                origin = "ADS" if record.get("bibcode") else "Local"
+                item = QListWidgetItem(
+                    f"{record['cite_key']} · {fields.get('title', '(untitled)')} "
+                    f"({fields.get('year', 'no year')}) · {origin}"
+                )
+                item.setData(Qt.UserRole, record["id"])
+                item.setToolTip(
+                    f"{len(record.get('attachments', []))} PDF attachment(s)"
+                )
+                self.reference_list.addItem(item)
+                if record["id"] in selected:
+                    indexes.append(self.reference_list.model().index(row, 0))
+            if indexes:
+                self.reference_list.selectionModel().select(
+                    _selection_ranges(indexes), QItemSelectionModel.ClearAndSelect
+                )
         self._update_controls()
 
     def _selected_ids(self) -> list[int]:

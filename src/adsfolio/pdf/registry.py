@@ -17,6 +17,7 @@ from .catalog import (
     CATALOG_SCHEMA_VERSION,
     LEGACY_REGISTRY_FILENAME,
     LOCKED_METADATA_FIELDS_KEY,
+    MetadataSnapshot,
     PdfCatalog,
     file_facts_changed,
 )
@@ -700,8 +701,13 @@ class CentralPdfRegistry:
         mtime_ns: int,
         status: str,
         metadata: Mapping[str, Any] | None = None,
+        expected_snapshot: MetadataSnapshot | None = None,
     ) -> int:
-        """Register one current root-relative file location."""
+        """Register one current root-relative file location.
+
+        With `expected_snapshot`, both replacement and ordinary observation
+        raise `CatalogChangedError` if another writer changed the record.
+        """
         del relative_path
         path = Path(current_path)
         actual_path = Path(root) / path
@@ -720,7 +726,10 @@ class CentralPdfRegistry:
             and actual_path.is_file()
         ):
             replacement = self.catalog.register_verified_replacement(
-                root, current_path, {**dict(metadata or {}), "sha256": sha256}
+                root,
+                current_path,
+                {**dict(metadata or {}), "sha256": sha256},
+                expected_snapshot=expected_snapshot,
             )
             if replacement is not None:
                 return replacement.attachment_id
@@ -734,6 +743,7 @@ class CentralPdfRegistry:
             inode=inode,
             metadata=metadata,
             status=status,
+            expected_snapshot=expected_snapshot,
         )
         return observation.attachment_id
 

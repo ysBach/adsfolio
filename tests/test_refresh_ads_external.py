@@ -16,6 +16,7 @@ from adsfolio.pdf.files import sha256_file
 from adsfolio.pdf.identify_settings import IdentifySettings
 from adsfolio.pdf.registry import open_registry_state
 from adsfolio.pdf.rename_settings import RenameSettings
+from adsfolio.pdf.renamer import verify_record_identity
 
 CROSSREF_DOC = {
     "doi": ["10.5555/not.in.ads"],
@@ -137,6 +138,35 @@ def test_doi_outside_ads_updates_and_renames_the_file(library, providers, monkey
     assert (library / record["current_path"]).is_file()
     assert record["_document"] is not None and record["_document"]["bibcode"] is None
     assert record["_document"]["doi"] == "10.5555/not.in.ads"
+
+
+def test_external_refresh_preserves_a_concurrent_note(library, providers, monkeypatch):
+    source = library / "scan.pdf"
+    digest = sha256_file(source)
+    saved = []
+
+    def verify_and_edit(*args, **kwargs):
+        proof = verify_record_identity(*args, **kwargs)
+        state = open_registry_state(library)
+        try:
+            record = state.registry.catalog.get_file(library, source.name)
+            metadata = {**record["metadata"], "notes": "New note"}
+            assert state.registry.replace_file_metadata(library, source.name, metadata)
+        finally:
+            state.close()
+        saved.append(_only_record(library))
+        return proof
+
+    monkeypatch.setattr("adsfolio.pdf.cli.verify_record_identity", verify_and_edit)
+    monkeypatch.setattr(
+        "adsfolio.pdf.cli._get_client",
+        lambda ctx: SimpleNamespace(search=EmptySearch()),
+    )
+    result = _run(library, "10.5555/not.in.ads")
+    assert result.exit_code == 2, result.output
+    assert "catalog changed" in result.output
+    assert saved == [_only_record(library)]
+    assert sha256_file(source) == digest
 
 
 @pytest.mark.parametrize("locked", [False, True])

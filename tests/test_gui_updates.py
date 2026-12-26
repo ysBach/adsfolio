@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 from packaging.version import Version
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QMenu
 
 from adsfolio import __version__
 from adsfolio.config import Config
-from adsfolio.gui.about import AboutDialog
+from adsfolio.gui.about import AboutDialog, FeedbackDialog
 from adsfolio.gui.config import GuiConfig, load_config, save_config
 from adsfolio.gui.main_window import MainWindow
 from adsfolio.gui.notifications import NoticeAction
@@ -235,6 +235,66 @@ def test_about_is_reusable_and_does_not_start_a_network_check(
     assert window._about_dialog is about
     assert about.isVisible()
     assert network.requests == []
+
+
+def test_feedback_offers_email_and_public_issue(
+    window: MainWindow, monkeypatch
+) -> None:
+    calls = []
+    monkeypatch.setattr(
+        "adsfolio.gui.osint._qt_open_url",
+        lambda url: calls.append(("system", url)) or True,
+    )
+    monkeypatch.setattr(
+        "adsfolio.gui.osint._launch_application",
+        lambda application, url: calls.append((application, url)) or True,
+    )
+    window.config.web_browser_command = "custom-browser"
+    help_menu = next(
+        menu for menu in window.menuBar().findChildren(QMenu) if menu.title() == "Help"
+    )
+    assert window.feedback_action in help_menu.actions()
+    assert window.feedback_action.text() == "Give Feedback"
+    window.about_action.trigger()
+    about = window._about_dialog
+    assert about.feedback_button.isVisible()
+    assert about.feedback_button.text() == "Give Feedback"
+    assert calls == []
+    about.feedback_button.click()
+    dialog = about.findChild(FeedbackDialog)
+    assert dialog.isVisible() and calls == []
+    assert dialog.address.text() == "ysbach20766+adsfolio@gmail.com"
+    assert dialog.address.textInteractionFlags() & Qt.TextSelectableByMouse
+    dialog.email_button.click()
+    assert calls == [("system", "mailto:ysbach20766+adsfolio@gmail.com")]
+    dialog.close()
+    about.close()
+    window.feedback_action.trigger()
+    dialog = window.findChild(FeedbackDialog, options=Qt.FindDirectChildrenOnly)
+    assert dialog.isVisible() and len(calls) == 1
+    dialog.github_button.click()
+    assert calls[1:] == [
+        ("custom-browser", "https://github.com/ysBach/adsfolio/issues/new")
+    ]
+    dialog.close()
+
+
+def test_feedback_shows_addresses_if_launch_fails(
+    window: MainWindow, monkeypatch
+) -> None:
+    monkeypatch.setattr("adsfolio.gui.osint._qt_open_url", lambda url: False)
+    url = f"{REPOSITORY_URL}/issues/new"
+    window.feedback_action.trigger()
+    dialog = window.findChild(FeedbackDialog)
+    dialog.email_button.click()
+    assert dialog.error.isVisible() and "mail app" in dialog.error.text()
+    assert dialog.address.isVisible()
+    dialog.github_button.click()
+    assert url in dialog.error.text()
+    monkeypatch.setattr("adsfolio.gui.osint._qt_open_url", lambda url: True)
+    dialog.email_button.click()
+    assert dialog.error.isHidden()
+    dialog.close()
 
 
 def test_manual_check_joins_startup_check_and_shows_result(window: MainWindow) -> None:

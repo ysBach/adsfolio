@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from .osint import open_url
 from .updates import (
+    FEEDBACK_URL,
     HOMEBREW_COMMAND,
     RELEASES_URL,
     REPOSITORY_URL,
@@ -29,6 +30,58 @@ from .updates import (
     UpdateChecker,
     installation_kind,
 )
+
+FEEDBACK_EMAIL = "ysbach20766+adsfolio@gmail.com"
+
+
+class FeedbackDialog(QDialog):
+    """Let users choose a mail draft or a public GitHub issue."""
+
+    def __init__(self, parent: QWidget, browser_command: str | None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowTitle("Give Feedback")
+        self.browser_command = browser_command
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Email the developer without a GitHub account."))
+        self.address = QLabel(FEEDBACK_EMAIL)
+        self.address.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
+        )
+        layout.addWidget(self.address)
+        self.email_button = QPushButton("Open Email Draft")
+        self.email_button.clicked.connect(self._email)
+        layout.addWidget(self.email_button)
+        layout.addSpacing(8)
+        layout.addWidget(
+            QLabel("GitHub issues are public and require a GitHub account.")
+        )
+        self.github_button = QPushButton("Open GitHub Issue Form")
+        self.github_button.clicked.connect(self._github)
+        layout.addWidget(self.github_button)
+        self.error = QLabel()
+        self.error.setTextInteractionFlags(self.address.textInteractionFlags())
+        self.error.hide()
+        layout.addWidget(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _email(self) -> None:
+        if open_url(f"mailto:{FEEDBACK_EMAIL}"):
+            self.error.hide()
+        else:
+            self.error.setText("Could not open your mail app. Copy the address above.")
+            self.error.show()
+
+    def _github(self) -> None:
+        if open_url(FEEDBACK_URL, application=self.browser_command):
+            self.error.hide()
+        else:
+            self.error.setText(
+                f"Could not open the browser. Copy this address.\n{FEEDBACK_URL}"
+            )
+            self.error.show()
 
 
 class AboutDialog(QDialog):
@@ -101,7 +154,7 @@ class AboutDialog(QDialog):
         links = QLabel(
             '<a href="https://ysbach.github.io/adsfolio/">Website</a> · '
             '<a href="https://ysbach.github.io/adsfolio/docs/">Help</a> · '
-            f'<a href="{REPOSITORY_URL}/issues">Report an issue</a> · '
+            f'<a href="{REPOSITORY_URL}/issues">Browse issues</a> · '
             f'<a href="{REPOSITORY_URL}/blob/main/LICENSE">BSD 3-Clause License</a>',
             self,
         )
@@ -154,11 +207,21 @@ class AboutDialog(QDialog):
         self.link_error = QLabel(self)
         self.link_error.setWordWrap(True)
         self.link_error.setTextFormat(Qt.PlainText)
+        self.link_error.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
+        )
         self.link_error.hide()
         layout.addWidget(self.link_error)
         buttons = QDialogButtonBox(QDialogButtonBox.Close, self)
         copy_button = buttons.addButton("Copy App Details", QDialogButtonBox.ActionRole)
         copy_button.clicked.connect(self._copy_details)
+        self.feedback_button = buttons.addButton(
+            "Give Feedback", QDialogButtonBox.ActionRole
+        )
+        self.feedback_button.setToolTip("Choose email or a public GitHub issue.")
+        self.feedback_button.clicked.connect(
+            lambda: FeedbackDialog(self, self.browser_command).open()
+        )
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         checker.changed.connect(self._update_status)
@@ -185,7 +248,7 @@ class AboutDialog(QDialog):
             self.link_error.hide()
         else:
             self.link_error.setText(
-                f"Could not open the browser. Open this address: {url}"
+                f"Could not open the browser. Open this address manually.\n{url}"
             )
             self.link_error.show()
 

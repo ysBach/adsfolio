@@ -25,6 +25,7 @@ import requests
 from ..api.search import escape_query_phrase
 from ..config import ADSError, AuthenticationError, Config
 from ..library_sync import AdsLibraryService, collect_identified_bibcodes
+from .catalog import CatalogChangedError, MetadataSnapshot
 from .cli_common import get_client as _get_client
 from .cli_common import handle_unresolved as _handle_unresolved
 from .cli_common import is_resolved_record
@@ -239,12 +240,17 @@ def _candidate_review_digest(document: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _catalog_review_snapshot(
+def _catalog_snapshot(
     registry: PdfRegistry, record: dict[str, Any]
-) -> tuple[str, dict[str, Any] | None]:
-    """Return a digest of the selected attachment and linked document."""
+) -> MetadataSnapshot:
+    """Capture the linked document before any PDF checks."""
     document_id = record.get("document_id")
     document = registry.catalog.get_document(document_id) if document_id else None
+    return MetadataSnapshot(record, document)
+
+
+def _catalog_review_digest(snapshot: MetadataSnapshot) -> str:
+    """Bind a conflict review to the selected attachment and linked document."""
     fields = (
         "root",
         "relative_path",
@@ -262,10 +268,10 @@ def _catalog_review_snapshot(
         "first_seen_at",
         "metadata",
     )
-    snapshot = {key: record.get(key) for key in fields}
-    snapshot["document"] = document
-    encoded = json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest(), document
+    values = {key: snapshot.record.get(key) for key in fields}
+    values["document"] = snapshot.document
+    encoded = json.dumps(values, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _report_identifier_conflict(
@@ -329,7 +335,7 @@ def _report_identifier_conflict(
         "pdf_sha256": evidence.sha256,
         "identity_fingerprint": identity.fingerprint,
         "review_digest": _candidate_review_digest(document),
-        "catalog_digest": _catalog_review_snapshot(registry, record)[0],
+        "catalog_digest": _catalog_review_digest(_catalog_snapshot(registry, record)),
     }
     click.echo(f"PDF_IDENTITY_CONFLICT_JSON:{json.dumps(payload)}")
     return True
@@ -341,8 +347,17 @@ def _check_reviewed_document(
     expected_sha256: str | None,
     expected_identity: str | None,
     expected_review_digest: str | None,
+    snapshot: MetadataSnapshot,
+    expected_catalog_digest: str | None,
 ) -> None:
     """Reject a provider result or file record that changed after review."""
+    if (
+        expected_catalog_digest
+        and _catalog_review_digest(snapshot) != expected_catalog_digest
+    ):
+        raise IdentityValidationError(
+            "The catalog record changed after review. Retry identification."
+        )
     if expected_sha256 is not None and sha256 != expected_sha256:
         raise IdentityValidationError(
             "The PDF catalog record changed after review. Retry identification."
@@ -473,6 +488,37 @@ def _merge_replacement_identity(
     return merged
 
 
+_CATALOG_CHANGED = "The catalog changed. Review the record and retry the update."
+
+
+def _save_refreshed_metadata(
+    registry: PdfRegistry,
+    root: Path,
+    relative_path: str,
+    snapshot: MetadataSnapshot,
+    metadata: dict[str, Any],
+    *,
+    status: str,
+    manual_conflict_override: bool,
+    refusals: dict[str, str] | None,
+) -> bool:
+    """Save metadata and status together unless another writer changed the record."""
+    # Normal refresh supplies all fields to the shared document. A reviewed
+    # conflict applies to this attachment only.
+    saved = registry.replace_file_metadata_if_unchanged(
+        root,
+        relative_path,
+        {**metadata, "status": status},
+        snapshot.record,
+        expected_document=snapshot.document,
+        changed_fields=() if manual_conflict_override else metadata.keys(),
+        allow_reviewed_stale_recovery=manual_conflict_override,
+    )
+    if not saved and refusals is not None:
+        refusals[relative_path] = _CATALOG_CHANGED
+    return saved
+
+
 def _refresh_file_metadata(
     registry: PdfRegistry,
     root: Path,
@@ -507,6 +553,7 @@ def _refresh_file_metadata(
     record = registry.find_file_by_relative_path(root, relative_path)
     if record is None:
         return False
+    snapshot = _catalog_snapshot(registry, record)
     metadata = record.get("metadata")
     if not isinstance(metadata, dict):
         metadata = {}
@@ -536,15 +583,14 @@ def _refresh_file_metadata(
     if metadata.get(IDENTITY_KEY):
         claimed[IDENTITY_KEY] = metadata[IDENTITY_KEY]
     try:
-        linked_document = None
-        if expected_catalog_digest or manual_conflict_override:
-            catalog_digest, linked_document = _catalog_review_snapshot(registry, record)
-            if expected_catalog_digest and expected_catalog_digest != catalog_digest:
-                raise IdentityValidationError(
-                    "The catalog record changed after review. Retry identification."
-                )
         _check_reviewed_document(
-            document, sha256, expected_sha256, expected_identity, expected_review_digest
+            document,
+            sha256,
+            expected_sha256,
+            expected_identity,
+            expected_review_digest,
+            snapshot,
+            expected_catalog_digest,
         )
         verify_record_identity(
             pdf_path,
@@ -605,8 +651,13 @@ def _refresh_file_metadata(
                 mtime_ns=stat.st_mtime_ns,
                 status="resolved",
                 metadata=merged,
+                expected_snapshot=snapshot,
             )
             return True
+    except CatalogChangedError:
+        if refusals is not None:
+            refusals[relative_path] = _CATALOG_CHANGED
+        return False
     except (IdentityValidationError, OSError) as exc:
         LOGGER.warning(
             "Metadata retained; identity not verified: %s: %s", pdf_path, exc
@@ -617,23 +668,16 @@ def _refresh_file_metadata(
     if manual_conflict_override:
         merged["_adsfolio_metadata_sha256"] = merged[IDENTITY_KEY]["sha256"]
         merged.pop("_adsfolio_metadata_stale", None)
-        merged["status"] = "resolved"
-        if not registry.replace_file_metadata_if_unchanged(
-            root,
-            relative_path,
-            merged,
-            record,
-            expected_document=linked_document,
-            changed_fields=(),
-            allow_reviewed_stale_recovery=True,
-        ):
-            if refusals is not None:
-                refusals[relative_path] = "The catalog changed. Retry identification."
-            return False
-        return True
-    if not registry.replace_file_metadata(root, relative_path, merged):
-        return False
-    return registry.update_file_status(root, relative_path, "resolved")
+    return _save_refreshed_metadata(
+        registry,
+        root,
+        relative_path,
+        snapshot,
+        merged,
+        status="resolved",
+        manual_conflict_override=manual_conflict_override,
+        refusals=refusals,
+    )
 
 
 def _files_inside(directory: Path, files: tuple[Path, ...]) -> list[Path]:
@@ -686,20 +730,20 @@ def _apply_external_metadata(
     record = registry.find_file_by_relative_path(root, relative_path)
     if record is None:
         return False
+    snapshot = _catalog_snapshot(registry, record)
     metadata = record.get("metadata")
     metadata = metadata if isinstance(metadata, dict) else {}
     path = root / str(record["current_path"])
     try:
-        linked_document = None
-        if expected_catalog_digest or manual_conflict_override:
-            catalog_digest, linked_document = _catalog_review_snapshot(registry, record)
-            if expected_catalog_digest and expected_catalog_digest != catalog_digest:
-                raise IdentityValidationError(
-                    "The catalog record changed after review. Retry identification."
-                )
         sha256 = str(record.get("sha256") or "") or None
         _check_reviewed_document(
-            document, sha256, expected_sha256, expected_identity, expected_review_digest
+            document,
+            sha256,
+            expected_sha256,
+            expected_identity,
+            expected_review_digest,
+            snapshot,
+            expected_catalog_digest,
         )
         built = PdfIdentifier(None).build_record(
             document,
@@ -735,24 +779,16 @@ def _apply_external_metadata(
         if refusals is not None:
             refusals[relative_path] = str(exc)
         return False
-    if manual_conflict_override:
-        merged["status"] = "unresolved"
-        if not registry.replace_file_metadata_if_unchanged(
-            root,
-            relative_path,
-            merged,
-            record,
-            expected_document=linked_document,
-            changed_fields=(),
-            allow_reviewed_stale_recovery=True,
-        ):
-            if refusals is not None:
-                refusals[relative_path] = "The catalog changed. Retry identification."
-            return False
-        return True
-    if not registry.replace_file_metadata(root, relative_path, merged):
-        return False
-    return registry.update_file_status(root, relative_path, "unresolved")
+    return _save_refreshed_metadata(
+        registry,
+        root,
+        relative_path,
+        snapshot,
+        merged,
+        status="unresolved",
+        manual_conflict_override=manual_conflict_override,
+        refusals=refusals,
+    )
 
 
 def _refresh_bibcode_metadata(
@@ -1418,8 +1454,8 @@ def refresh_ads_command(
             click.echo(f"Updated external metadata for {external_refreshed} PDF(s).")
         if refusals:
             click.secho(
-                f"Refused {len(refusals)} file(s): the PDF does not prove the "
-                "ADS record, so metadata, names, and locations are unchanged.",
+                f"Refused {len(refusals)} file(s). "
+                "ADSfolio did not update or rename these files.",
                 fg="yellow",
             )
             for refused_path, reason in sorted(refusals.items()):

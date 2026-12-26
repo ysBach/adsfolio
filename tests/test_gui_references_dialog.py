@@ -165,6 +165,37 @@ def test_copy_and_export_mixed_selection(dialog, catalog, tmp_path, monkeypatch)
     assert output.read_text(encoding="utf-8") == copied
 
 
+def test_refresh_restores_selection_once(dialog, catalog, monkeypatch):
+    """Read the final selection once, even after a large or scattered selection."""
+    ids = catalog.save_reference_documents(
+        [{"metadata": {"title": [f"Paper {i}"]}} for i in range(120)]
+    )
+    reads = []
+    selected_ids = dialog._selected_ids
+
+    def counted():
+        selected = selected_ids()
+        reads.append(len(selected))
+        return selected
+
+    monkeypatch.setattr(dialog, "_selected_ids", counted)
+    for selected in (ids, ids[::3], ids[5:8] + ids[-2:], ids[:1], []):
+        reads.clear()
+        dialog.refresh(selected)
+        assert reads == [len(selected)]
+        assert selected_ids() == selected
+        assert dialog.edit_button.isEnabled() == (len(selected) == 1)
+        assert dialog.attach_button.isEnabled() == (len(selected) == 1)
+        assert dialog.copy_button.isEnabled() == bool(selected)
+        assert dialog.export_button.isEnabled() == bool(selected)
+    dialog.reference_list.item(8).setSelected(True)
+    dialog.refresh()
+    assert selected_ids() == [ids[8]]
+    assert dialog.edit_button.isEnabled()
+    dialog.reference_list.clearSelection()
+    assert not dialog.copy_button.isEnabled()
+
+
 def test_failed_export_preserves_clipboard_and_existing_file(
     dialog, catalog, tmp_path, monkeypatch
 ):

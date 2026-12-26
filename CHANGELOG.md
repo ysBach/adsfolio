@@ -1,6 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.12.1 (2026-12-26)
+
+### Give feedback
+
+- Choose **Help → Give Feedback** or **Give Feedback** in **About ADSfolio**
+  to choose email or a public GitHub issue. Email requires no GitHub account.
+  If your mail app does not open, copy the address from the dialog.
+
+### Metadata updates
+
+- Previously, a refresh could delete a title, lock, or note that you saved
+  while ADSfolio checked the PDF. If the record changes during this check,
+  **Update by ID**, ADS refresh, and `pdf refresh-ads` now skip that PDF.
+  Review the latest record before you retry the update.
+
+### Software Update
+
+- Previously, a second download of the same release could overwrite or delete
+  the first download's temporary file. Each download now uses its own file.
+  On macOS and Linux, only the owner can read or write the new download by
+  default.
+
+### Large libraries
+
+- **Local References** now restores large selections in one step after an
+  import, copy, or export. Previously, it checked the selection after each row.
+- ADSfolio now finds a file by its exact path without a full catalog scan.
+  It keeps the history of missing files.
 
 ### Identify
 

@@ -23,6 +23,41 @@ def _observe(catalog: PdfCatalog, root: Path, name: str, sha256: str | None) -> 
     catalog.observe_file(root, name, sha256=sha256, size_bytes=1, mtime_ns=1)
 
 
+def test_exact_path_index_covers_new_and_existing_catalogs(tmp_path: Path) -> None:
+    """Include missing locations in the index without changing lookup priority."""
+    root = tmp_path / "library"
+    catalog = PdfCatalog()
+    version = catalog.schema_version
+    for digest in ("a" * 64, "b" * 64):
+        _observe(catalog, root, "same.pdf", digest)
+        catalog.mark_missing_locations(root, set())
+    assert catalog.get_file(root, "same.pdf")["sha256"] == "b" * 64
+    # Bring the older location back. Its active row must precede newer history.
+    _observe(catalog, root, "same.pdf", "a" * 64)
+    expected = catalog.get_file(root, "same.pdf")
+    assert expected["sha256"] == "a" * 64
+    assert expected["missing_at"] is None
+    history = catalog.query_files(root=root, include_missing=True)
+    assert len(history) == 2
+    # Simulate an existing catalog from before the full path index.
+    catalog._connection.execute("DROP INDEX idx_location_root_path")
+    catalog.close()
+
+    reopened = PdfCatalog()
+    columns = reopened._connection.execute("PRAGMA index_info(idx_location_root_path)")
+    assert [row["name"] for row in columns] == ["root_id", "relative_path"]
+    indexes = {
+        row["name"]: row
+        for row in reopened._connection.execute("PRAGMA index_list(file_locations)")
+    }
+    assert not indexes["idx_location_root_path"]["partial"]
+    assert indexes["idx_active_location_path"]["unique"]
+    assert reopened.schema_version == version
+    assert reopened.get_file(root, "same.pdf") == expected
+    assert reopened.query_files(root=root, include_missing=True) == history
+    reopened.close()
+
+
 def test_discovery_accepts_uppercase_pdf_suffix(tmp_path: Path) -> None:
     root = tmp_path / "library"
     root.mkdir()

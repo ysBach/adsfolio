@@ -11,6 +11,7 @@ from pypdf import PdfWriter
 
 from adsfolio.cli.commands import main
 from adsfolio.config import Config
+from adsfolio.pdf.catalog import LOCKED_METADATA_FIELDS_KEY, PdfCatalog
 from adsfolio.pdf.cli import _refresh_file_metadata
 from adsfolio.pdf.files import sha256_file
 from adsfolio.pdf.identifier import PdfIdentifier
@@ -172,6 +173,144 @@ def test_refresh_accepts_document_the_pdf_proves_and_stamps_proof(
     assert metadata["abstract"] == "New abstract"
     assert metadata[IDENTITY_KEY]["status"] == "verified"
     assert metadata[IDENTITY_KEY]["sha256"] == digest
+
+
+@pytest.mark.parametrize("edit", ["attachment", "document"])
+def test_bulk_refresh_preserves_concurrent_edits_and_skips_rename(
+    monkeypatch, tmp_path: Path, edit: str
+) -> None:
+    root = tmp_path / "lib"
+    path = root / "paper.pdf"
+    digest = register(root, path.name, DOC, arxiv=OWN_ARXIV)
+    saved = []
+
+    def verify_and_edit(*args, **kwargs):
+        proof = verify_record_identity(*args, **kwargs)
+        if not saved:
+            with closing(PdfRegistry(root)) as other:
+                catalog = other.catalog
+                record = catalog.get_file(root, path.name)
+                if edit == "attachment":
+                    metadata = {
+                        **record["metadata"],
+                        "title": ["My corrected title"],
+                        LOCKED_METADATA_FIELDS_KEY: ["title"],
+                    }
+                    assert other.replace_file_metadata_if_unchanged(
+                        root, path.name, metadata, record
+                    )
+                else:
+                    catalog.set_document_cite_key(record["document_id"], "my-key")
+                saved.append(
+                    (
+                        catalog.get_file(root, path.name),
+                        catalog.get_document(record["document_id"]),
+                    )
+                )
+        return proof
+
+    monkeypatch.setattr("adsfolio.pdf.cli.verify_record_identity", verify_and_edit)
+    monkeypatch.setattr("adsfolio.pdf.cli._get_client", lambda ctx: object())
+    monkeypatch.setattr(
+        PdfIdentifier, "query_docs_for_bibcodes", lambda *args, **kwargs: {BIBCODE: DOC}
+    )
+    result = CliRunner().invoke(main, ["pdf", "refresh-ads", str(root), "--all"])
+
+    assert result.exit_code == 0, result.output
+    assert "catalog changed" in result.output
+    assert "Refreshed ADS metadata for 0 bibcode(s)" in result.output
+    assert "Renamed or moved 0 PDF(s)" in result.output
+    assert sha256_file(path) == digest
+    with closing(PdfRegistry(root)) as other:
+        current = other.catalog.get_file(root, path.name)
+        assert saved == [(current, other.catalog.get_document(current["document_id"]))]
+
+
+@pytest.mark.parametrize("mode", ["verified", "confirmed", "fallback"])
+@pytest.mark.parametrize("intervene", [True, False])
+def test_stale_refresh_preserves_notes_and_checks_for_changes(
+    monkeypatch, tmp_path: Path, mode: str, intervene: bool
+) -> None:
+    root = tmp_path / "lib"
+    path = root / "paper.pdf"
+    register(root, path.name, {**DOC, "notes": "Old note"}, arxiv=OWN_ARXIV)
+    make_pdf(path, arxiv=None if mode == "confirmed" else OWN_ARXIV, tag="revision")
+    digest = sha256_file(path)
+    with closing(PdfRegistry(root)) as other:
+        other.catalog.discover_root(root)
+        assert other.catalog.get_file(root, path.name)["metadata"][
+            "_adsfolio_metadata_stale"
+        ]
+    saved = []
+
+    def edit():
+        with closing(PdfRegistry(root)) as other:
+            record = other.catalog.get_file(root, path.name)
+            metadata = {**record["metadata"], "notes": "New note"}
+            assert other.replace_file_metadata_if_unchanged(
+                root, path.name, metadata, record
+            )
+            saved.append(other.catalog.get_file(root, path.name))
+
+    def verify_and_edit(*args, **kwargs):
+        proof = verify_record_identity(*args, **kwargs)
+        if not saved:
+            edit()
+        return proof
+
+    def decline_replacement(*args, **kwargs):
+        if intervene:
+            edit()
+
+    if mode == "fallback":
+        monkeypatch.setattr(
+            PdfCatalog, "register_verified_replacement", decline_replacement
+        )
+    elif intervene:
+        monkeypatch.setattr("adsfolio.pdf.cli.verify_record_identity", verify_and_edit)
+    monkeypatch.setattr("adsfolio.pdf.cli._get_client", lambda ctx: object())
+    monkeypatch.setattr(
+        PdfIdentifier, "query_docs_for_bibcodes", lambda *args, **kwargs: {BIBCODE: DOC}
+    )
+    args = [
+        "pdf",
+        "refresh-ads",
+        str(root),
+        "--bibcode",
+        BIBCODE,
+        "--relative-path",
+        path.name,
+    ]
+    if mode == "confirmed":
+        args.append("--confirm-identity")
+    result = CliRunner().invoke(main, args)
+    if intervene:
+        assert result.exit_code == 2, result.output
+        assert "catalog changed" in result.output
+        assert saved == [stored(root, path.name)]
+        assert sha256_file(path) == digest
+    else:
+        assert result.exit_code == 0, result.output
+        (renamed,) = root.glob("*.pdf")
+        assert renamed != path
+        assert sha256_file(renamed) == digest
+        record = stored(root, renamed.name)
+        assert record["metadata"]["notes"] == "Old note"
+        assert not record["metadata"].get("_adsfolio_metadata_stale")
+        assert record["status"] == "resolved"
+
+
+def test_refresh_keeps_full_document_merge(tmp_path: Path) -> None:
+    """A refresh still supplies fields that already match the attachment."""
+    root = tmp_path / "lib"
+    register(root, "first.pdf", {**DOC, "abstract": "First"}, arxiv=OWN_ARXIV)
+    register(root, "second.pdf", {**DOC, "abstract": "Second"}, arxiv=OWN_ARXIV)
+    with closing(PdfRegistry(root)) as registry:
+        catalog = registry.catalog
+        document_id = catalog.get_file(root, "first.pdf")["document_id"]
+        assert catalog.get_document(document_id)["metadata"]["abstract"] == "Second"
+        assert _refresh_file_metadata(registry, root, "first.pdf", DOC)
+        assert catalog.get_document(document_id)["metadata"]["abstract"] == "First"
 
 
 def test_unverified_refresh_needs_manual_confirmation_but_conflict_never_passes(

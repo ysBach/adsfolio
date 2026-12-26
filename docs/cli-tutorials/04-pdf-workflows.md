@@ -324,6 +324,10 @@ renames. Those files keep the refreshed ADS metadata. Optional citation-metrics
 requests run after these renames. A metrics failure does not undo completed file
 updates.
 
+If another edit changes a file record or its linked reference during
+verification, `refresh-ads` skips that update and rename. The command reports
+the affected path. Review the latest record before you retry the update.
+
 To rename only selected files, repeat `--file` with paths inside the library:
 
 ```bash

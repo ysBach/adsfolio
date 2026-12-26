@@ -130,6 +130,20 @@ changes outside Settings, reopen Settings before saving. If it cannot load the
 file, correct the file and reopen Settings. Token testing sends a request to ADS
 only when you select **Test Token**.
 
+## Give feedback
+
+Choose **Help → Give Feedback** or **Give Feedback** in **About ADSfolio**.
+Choose how to send your feedback.
+
+1. **Open Email Draft** opens your mail app. You do not need a GitHub account.
+   If you use webmail, copy the address from the dialog into a new message.
+2. **Open GitHub Issue Form** opens the [issue form](https://github.com/ysBach/adsfolio/issues/new).
+   GitHub issues are public. You need a GitHub account to submit an issue.
+
+Do not include your ADS token, private paths, or unpublished material.
+For a bug report, you can use **Copy App Details** in **About ADSfolio**.
+Review the text before you send the email or submit the issue.
+
 ## Version information and updates
 
 Open **Help → About ADSfolio** to see the version, copyright, license links,
@@ -152,7 +166,8 @@ entries between them. It offers these buttons:
   it in your Downloads folder. Then it opens the disk image on macOS, or shows
   the archive in your file manager. ADSfolio does not replace anything
   automatically. Quit ADSfolio before you replace the application. **Cancel**
-  stops a download and removes the partial file.
+  stops a download and deletes only its own temporary file. Other downloads
+  can continue. If a download fails, choose **Install** to try again.
 - **Copy Command** (Homebrew installations) copies `brew upgrade --cask adsfolio`.
 - **Skip This Version** hides the dot and startup notice for that release.
   A newer release appears again.
@@ -640,6 +655,10 @@ User-confirmed identities also appear there, with a manual label in the detail p
 For a confirmed conflict, the detail pane labels the identification as manual.
 If the lookup fails, the app retains the existing metadata. Check the job log
 and retry, or choose **Enter Details…**.
+
+If another edit changes the file record or its linked reference during
+verification, ADSfolio skips the update and rename for that PDF.
+Review the latest record before you retry the update.
 
 Use **Enter Details…** in the detail pane to type a title, authors, year,
 journal, or DOI without an online lookup. **Save Metadata** saves changed fields

@@ -164,6 +164,9 @@ See the [Google Scholar help page](https://scholar.google.com/intl/en/scholar/he
 - **Attach PDF…** links an existing PDF without moving it.
 - **Export selected…** and **Copy BibTeX** write the selected references.
 
+After an import, ADSfolio selects the new references together. After you copy
+or export a large selection, the list restores that selection in one step.
+
 The list also shows papers already identified through ADS, including papers
 outside the selected PDF folder. You can export ADS and local references
 together in one bibliography. The main table still shows PDFs only. A reference

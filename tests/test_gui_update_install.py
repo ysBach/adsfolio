@@ -244,7 +244,7 @@ def test_verified_download_streams_to_a_versioned_file(qtbot, tmp_path: Path) ->
     assert completed == [target]
     assert downloader.path == target
     assert target.read_bytes() == payload
-    assert not target.with_name(target.name + ".part").exists()
+    assert list(tmp_path.iterdir()) == [target]
     assert not downloader.busy
 
 
@@ -267,6 +267,67 @@ def test_cancel_aborts_and_removes_the_partial_file(qtbot, tmp_path: Path) -> No
     assert not downloader.busy
     assert downloader.error == "Download cancelled."
     assert list(tmp_path.iterdir()) == []
+
+
+def test_cancel_during_checksum_keeps_an_existing_file(qtbot, tmp_path: Path) -> None:
+    release = parse_release(release_payload())
+    existing = tmp_path / (download_filename(release, ASSET) + ".part")
+    existing.write_bytes(b"existing download")
+    reply = Reply()
+    downloader = UpdateDownloader()
+    downloader._network = Network(reply)
+    downloader.start(release, ASSET, tmp_path)
+    downloader.cancel()
+    assert reply.aborted
+    assert list(tmp_path.iterdir()) == [existing]
+    assert existing.read_bytes() == b"existing download"
+
+
+def test_cancel_keeps_another_download_running(qtbot, tmp_path: Path) -> None:
+    payload = b"complete download"
+    first, _, asset, _ = start_download(qtbot, tmp_path, payload)
+    asset.stream(payload[:5])
+    first_files = list(tmp_path.iterdir())
+    assert len(first_files) == 1
+    second, _, other, _ = start_download(qtbot, tmp_path, payload)
+    other.stream(payload[:3])
+    second.cancel()
+    assert list(tmp_path.iterdir()) == first_files
+    asset.stream(payload[5:])
+    asset.finished.emit()
+    assert first.path is not None and first.path.read_bytes() == payload
+    assert list(tmp_path.iterdir()) == [first.path]
+
+
+def test_replace_failure_keeps_previous_download_and_allows_retry(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    release = parse_release(release_payload())
+    target = tmp_path / download_filename(release, ASSET)
+    target.write_bytes(b"previous download")
+    payload = b"new download"
+    downloader, _, asset, _ = start_download(qtbot, tmp_path, payload)
+    asset.stream(payload)
+
+    def fail_replace(source, destination):
+        raise PermissionError("File in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("adsfolio.gui.updates.os.replace", fail_replace)
+        asset.finished.emit()
+    assert "File in use" in downloader.error
+    assert list(tmp_path.iterdir()) == [target]
+    assert target.read_bytes() == b"previous download"
+
+    sums = Reply(f"{hashlib.sha256(payload).hexdigest()}  {ASSET}\n".encode())
+    retry = Reply(payload)
+    downloader._network = Network(sums, retry)
+    downloader.start(release, ASSET, tmp_path)
+    sums.finished.emit()
+    retry.finished.emit()
+    assert downloader.error is None
+    assert list(tmp_path.iterdir()) == [target]
+    assert target.read_bytes() == payload
 
 
 def test_missing_checksum_stops_before_downloading(qtbot, tmp_path: Path) -> None:

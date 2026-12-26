@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,6 +23,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from .. import __version__
 
 REPOSITORY_URL = "https://github.com/ysBach/adsfolio"
+FEEDBACK_URL = f"{REPOSITORY_URL}/issues/new"
 RELEASES_URL = f"{REPOSITORY_URL}/releases/latest"
 LATEST_RELEASE_API = "https://api.github.com/repos/ysBach/adsfolio/releases/latest"
 CHANGELOG_URL = "https://raw.githubusercontent.com/ysBach/adsfolio/{tag}/CHANGELOG.md"
@@ -362,10 +364,10 @@ class UpdateChecker(QObject):
 class UpdateDownloader(QObject):
     """Download one release asset and verify it against the release checksums.
 
-    The checksum file is fetched first. The asset streams to ``<name>.part``
-    while it is hashed, and it is renamed only after the SHA-256 digest
-    matches. The checksums come from the same release, so the check detects
-    corrupted or truncated downloads; it does not authenticate the publisher.
+    Each download uses its own temporary file in the destination directory.
+    The downloader replaces the target only after the SHA-256 digest matches
+    the release checksum. This check detects damaged or incomplete downloads.
+    It does not authenticate the publisher.
     """
 
     changed = Signal()
@@ -450,7 +452,13 @@ class UpdateDownloader(QObject):
         self._digest = hashlib.sha256()
         try:
             self._target.parent.mkdir(parents=True, exist_ok=True)
-            self._file = self._partial_path().open("wb")
+            self._file = tempfile.NamedTemporaryFile(  # noqa: SIM115 - Qt callbacks close the file on completion or failure.
+                mode="wb",
+                dir=self._target.parent,
+                prefix=f"{self._target.name}.",
+                suffix=".part",
+                delete=False,
+            )
         except OSError as exc:
             self._finish(f"Could not save the download: {exc}")
             return
@@ -462,10 +470,6 @@ class UpdateDownloader(QObject):
     @Slot("qint64", "qint64")
     def _forward_progress(self, received: int, total: int) -> None:
         self.progress.emit(received, total)
-
-    def _partial_path(self) -> Path:
-        assert self._target is not None
-        return self._target.with_name(f"{self._target.name}.part")
 
     @Slot()
     def _write_available(self) -> None:
@@ -502,8 +506,8 @@ class UpdateDownloader(QObject):
         assert self._file is not None and self._target is not None
         try:
             self._file.close()
+            os.replace(self._file.name, self._target)
             self._file = None
-            os.replace(self._partial_path(), self._target)
         except OSError as exc:
             self._finish(f"Could not save the download: {exc}")
             return
@@ -512,15 +516,16 @@ class UpdateDownloader(QObject):
         self.completed.emit(self._target)
 
     def _finish(self, error: str) -> None:
-        """Stop with `error`, closing and removing any partial file."""
+        """Stop with `error` and remove only this download's temporary file."""
         reply = self._reply
         self._reply = None
         if reply is not None:
-            for signal in (reply.finished, reply.readyRead, reply.downloadProgress):
-                try:
-                    signal.disconnect()
-                except (RuntimeError, TypeError):
-                    pass
+            if self._file is None:
+                reply.finished.disconnect(self._checksums_done)
+            else:
+                reply.finished.disconnect(self._asset_done)
+                reply.readyRead.disconnect(self._write_available)
+                reply.downloadProgress.disconnect(self._forward_progress)
             reply.abort()
             reply.deleteLater()
         if self._file is not None:
@@ -528,11 +533,10 @@ class UpdateDownloader(QObject):
                 self._file.close()
             except OSError:
                 pass
-            self._file = None
-        if self._target is not None:
             try:
-                self._partial_path().unlink(missing_ok=True)
+                Path(self._file.name).unlink(missing_ok=True)
             except OSError:
                 pass
+            self._file = None
         self.error = error
         self.changed.emit()

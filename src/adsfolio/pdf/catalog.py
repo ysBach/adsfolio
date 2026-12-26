@@ -104,6 +104,18 @@ class CatalogObservation:
 
 
 @dataclass(frozen=True)
+class MetadataSnapshot:
+    """Keep the unmodified file record and its linked document for a refresh."""
+
+    record: Mapping[str, Any]
+    document: Mapping[str, Any] | None
+
+
+class CatalogChangedError(RuntimeError):
+    """The catalog no longer matches the record the caller checked."""
+
+
+@dataclass(frozen=True)
 class LegacyMigrationReport:
     """Summary of one legacy-root migration."""
 
@@ -187,9 +199,19 @@ class PdfCatalog:
         inode: int | None = None,
         metadata: Mapping[str, Any] | None = None,
         status: str | None = None,
+        expected_snapshot: MetadataSnapshot | None = None,
     ) -> CatalogObservation:
-        """Register one filesystem observation atomically."""
+        """Register one filesystem observation atomically.
+
+        If the record or document differs from `expected_snapshot`, raise
+        `CatalogChangedError` before writing. This check needs its own transaction.
+        """
+        if expected_snapshot is not None and self._connection.in_transaction:
+            raise RuntimeError("Conditional observation needs its own transaction")
         with self._connection:
+            if expected_snapshot is not None:
+                self._connection.execute("BEGIN IMMEDIATE")
+                self._check_snapshot(root, relative_path, expected_snapshot)
             return self._observe_file(
                 root,
                 relative_path,
@@ -469,6 +491,8 @@ class PdfCatalog:
         root: Path,
         relative_path: str,
         metadata: Mapping[str, Any],
+        *,
+        expected_snapshot: MetadataSnapshot | None = None,
     ) -> CatalogObservation | None:
         """Register verified new contents without losing an absent PDF's history.
 
@@ -476,6 +500,8 @@ class PdfCatalog:
         matching attachment has no live locations. Existing editions remain
         separate. A different paper at the same path receives a new attachment.
         File bytes are never changed. Unknown filesystem state stops the write.
+        A mismatch with `expected_snapshot` raises `CatalogChangedError` so
+        the caller cannot retry the write as an ordinary observation.
         """
         base = Path(self._normalize_root(root))
         relative = self._normalize_relative_path(relative_path)
@@ -495,6 +521,8 @@ class PdfCatalog:
             raise RuntimeError("Replacement registration needs its own transaction")
         conn.execute("BEGIN IMMEDIATE")
         try:
+            if expected_snapshot is not None:
+                self._check_snapshot(base, relative, expected_snapshot)
             root_id = self._ensure_root(str(base))
             current = self._active_location(root_id, relative)
             current_id = int(current["attachment_id"]) if current is not None else None
@@ -1807,6 +1835,75 @@ class PdfCatalog:
             self._apply_metadata_replacement(record, metadata, clean_metadata, managed)
         return True
 
+    def _unchanged_file(
+        self,
+        root: Path,
+        relative_path: str,
+        expected_record: Mapping[str, Any],
+        expected_document: Mapping[str, Any] | None = _DOCUMENT_SNAPSHOT_UNSET,
+    ) -> dict[str, Any] | None:
+        """Return the active record if it still matches the supplied snapshots."""
+        current = self.get_file(root, relative_path)
+        fields = (
+            "root",
+            "relative_path",
+            "location_id",
+            "attachment_id",
+            "document_id",
+            "version_id",
+            "sha256",
+            "missing_at",
+            "status",
+            "size_bytes",
+            "mtime_ns",
+            "device",
+            "inode",
+            "first_seen_at",
+        )
+        matches = (
+            current is not None
+            and current["missing_at"] is None
+            and all(
+                key in expected_record and current[key] == expected_record[key]
+                for key in fields
+            )
+            and isinstance(expected_record.get("metadata"), dict)
+        )
+        if matches:
+            try:
+                matches = self._encode_json(current["metadata"]) == self._encode_json(
+                    expected_record["metadata"]
+                )
+            except (TypeError, ValueError):
+                matches = False
+        if matches and expected_document is not _DOCUMENT_SNAPSHOT_UNSET:
+            document_id = current["document_id"]
+            if document_id is None:
+                matches = expected_document is None
+            elif not isinstance(expected_document, Mapping):
+                matches = False
+            else:
+                document = self.get_document(document_id)
+                try:
+                    matches = document is not None and self._encode_json(
+                        document
+                    ) == self._encode_json(dict(expected_document))
+                except (TypeError, ValueError):
+                    matches = False
+        return current if matches else None
+
+    def _check_snapshot(
+        self, root: Path, relative_path: str, snapshot: MetadataSnapshot
+    ) -> None:
+        """Check the file and document while the caller holds the write lock."""
+        if (
+            self._unchanged_file(
+                root, relative_path, snapshot.record, snapshot.document
+            )
+            is None
+        ):
+            raise CatalogChangedError("The catalog changed during the update.")
+
     def replace_file_metadata_if_unchanged(
         self,
         root: Path,
@@ -1889,54 +1986,10 @@ class PdfCatalog:
             raise RuntimeError("Metadata replacement needs its own transaction")
         conn.execute("BEGIN IMMEDIATE")
         try:
-            current = self.get_file(root, relative_path)
-            fields = (
-                "root",
-                "relative_path",
-                "location_id",
-                "attachment_id",
-                "document_id",
-                "version_id",
-                "sha256",
-                "missing_at",
-                "status",
-                "size_bytes",
-                "mtime_ns",
-                "device",
-                "inode",
-                "first_seen_at",
+            current = self._unchanged_file(
+                root, relative_path, expected_record, expected_document
             )
-            matches = (
-                current is not None
-                and current["missing_at"] is None
-                and all(
-                    key in expected_record and current[key] == expected_record[key]
-                    for key in fields
-                )
-                and isinstance(expected_record.get("metadata"), dict)
-            )
-            if matches:
-                try:
-                    matches = self._encode_json(
-                        current["metadata"]
-                    ) == self._encode_json(expected_record["metadata"])
-                except (TypeError, ValueError):
-                    matches = False
-            if matches and expected_document is not _DOCUMENT_SNAPSHOT_UNSET:
-                document_id = current["document_id"]
-                if document_id is None:
-                    matches = expected_document is None
-                elif not isinstance(expected_document, Mapping):
-                    matches = False
-                else:
-                    document = self.get_document(document_id)
-                    try:
-                        matches = document is not None and self._encode_json(
-                            document
-                        ) == self._encode_json(dict(expected_document))
-                    except (TypeError, ValueError):
-                        matches = False
-            if not matches:
+            if current is None:
                 conn.rollback()
                 return False
             stale = bool(
@@ -2810,6 +2863,9 @@ class PdfCatalog:
                     idx_active_location_path
                     ON file_locations(root_id, relative_path)
                     WHERE missing_at IS NULL;
+                -- Exact lookups also need the history of missing locations.
+                CREATE INDEX IF NOT EXISTS idx_location_root_path
+                    ON file_locations(root_id, relative_path);
                 CREATE INDEX IF NOT EXISTS idx_location_identity
                     ON file_locations(device, inode);
                 CREATE INDEX IF NOT EXISTS idx_attachment_document
@@ -3489,7 +3545,9 @@ __all__ = [
     "file_facts_changed",
     "CATALOG_FILENAME",
     "CATALOG_SCHEMA_VERSION",
+    "CatalogChangedError",
     "CatalogObservation",
     "LegacyMigrationReport",
+    "MetadataSnapshot",
     "PdfCatalog",
 ]

@@ -100,7 +100,7 @@ from ..pdf.search import ALL_FIELDS, FIELD_SEPARATOR, SEARCH_FIELDS
 from ..pdf.watch_session import FileSnapshot, WatchEvent, WatchOutcome, WatchState
 from ..pdf.watcher import WatchIdentifyPolicy
 from ..references import LocalReferences
-from .about import AboutDialog
+from .about import AboutDialog, FeedbackDialog
 from .ads_library_dialog import AdsLibraryDialog
 from .ads_library_export_dialog import ExportAdsLibraryDialog
 from .ads_recheck_job import AdsRecheckJob, AdsTokenCheck
@@ -1133,6 +1133,11 @@ class MainWindow(QMainWindow):
         self.about_action = QAction("About ADSfolio", self)
         self.about_action.setMenuRole(QAction.AboutRole)
         self.about_action.triggered.connect(self._show_about)
+        self.feedback_action = QAction("Give Feedback", self)
+        self.feedback_action.setStatusTip("Choose email or a public GitHub issue.")
+        self.feedback_action.triggered.connect(
+            lambda: FeedbackDialog(self, self.config.web_browser_command).open()
+        )
         self.check_updates_action = QAction("Check for Updates…", self)
         self.check_updates_action.triggered.connect(self._check_for_updates)
         self.automatic_updates_action = QAction("Automatically Check for Updates", self)
@@ -1142,6 +1147,7 @@ class MainWindow(QMainWindow):
         )
         self.automatic_updates_action.toggled.connect(self._set_automatic_updates)
         help_menu.addAction(self.about_action)
+        help_menu.addAction(self.feedback_action)
         help_menu.addAction(self.check_updates_action)
         help_menu.addAction(self.automatic_updates_action)
         self._sync_ads_library_action()
